@@ -8,7 +8,7 @@ just a TCP connection across your network.
 
 ```
   [ phone: external pad ]              [ PS5 (jailbroken) ]
-  Gamepad Bridge app                   ps5-client.elf payload
+  Gamepad Bridge app                   gamepad-bridge-ps5.elf payload
   ┌──────────────────────────┐         ┌───────────────────────────────┐
   │ PadMapper (Xbox keycodes) │         │ virtual DualSense (VDI path)  │
   │           │                │         │           ▲                  │
@@ -32,7 +32,7 @@ Two halves talk over a single TCP connection:
   lock the phone, or let the screen turn off. (The `PARTIAL_WAKE_LOCK` keeps
   the socket alive, but no input arrives.) Use **Play mode** to dim the
   screen to near-black while you play.
-- **PS5 = the controller injector (TCP *client*).** The `ps5-client.elf`
+- **PS5 = the controller injector (TCP *client*).** The `gamepad-bridge-ps5.elf`
   payload creates a **virtual DualSense** and injects the received input with
   `scePadVirtualDeviceInsertData` (the "Ghostpad VDI path"). It
   **auto-discovers** the phone by sweeping the local `/24` for an open
@@ -122,15 +122,15 @@ From the repo root:
 
 ```sh
 make            # build the payloads, then the Android app (default)
-make ps5        # PS5 payload only  -> client/ps5-client.elf
-make ps4        # PS4 payload only  -> client/ps4-client.elf
+make ps5        # PS5 payload only  -> client/gamepad-bridge-ps5.elf
+make ps4        # PS4 payload only  -> client/gamepad-bridge-ps4.elf
 make android    # payloads + bundle ELFs into the APK + ./gradlew assembleDebug
 make deploy     # build + push the payload to the PS5 (nc-style)
 make clean      # clean both
 ```
 
 - `make android` builds the payloads first, copies
-  `client/ps5-client.elf` and `client/ps4-client.elf` into
+  `client/gamepad-bridge-ps5.elf` and `client/gamepad-bridge-ps4.elf` into
   `android-server/app/src/main/assets/`, then runs
   `./gradlew assembleDebug` in `android-server/`.
 - The PS5 payload is compiled with the SDK's `prospero.mk`
@@ -149,14 +149,14 @@ The payload is delivered exactly the way `nc` does it — open a TCP connection
 to the ELF loader, stream the raw ELF bytes, then close (EOF):
 
 ```sh
-nc -w 8 <ps5-ip> 9021 < client/ps5-client.elf
+nc -w 8 <ps5-ip> 9021 < client/gamepad-bridge-ps5.elf
 # or:  make deploy        (PS5_HOST defaults to "PS5")
 ```
 
 Or from the app: open **Gamepad Bridge** and tap **Send** on step 2. It tries
 the address under **Advanced** (if set), then the last PS5 that worked, then
 sweeps the `/24` for an open `:9021` (`NetUtil`), and streams the bundled
-`ps5-client.elf` asset.
+`gamepad-bridge-ps5.elf` asset.
 
 > Deploying **replaces** whatever the PS5 is currently running. Confirm what's
 > live before you deploy.

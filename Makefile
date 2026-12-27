@@ -27,8 +27,8 @@ all: android
 
 android: ps5 ps4
 	@mkdir -p $(ANDROID_DIR)/app/src/main/assets
-	cp -f $(CLIENT_DIR)/ps5-client.elf $(ANDROID_DIR)/app/src/main/assets/
-	cp -f $(CLIENT_DIR)/ps4-client.elf $(ANDROID_DIR)/app/src/main/assets/
+	cp -f $(CLIENT_DIR)/gamepad-bridge-ps5.elf $(ANDROID_DIR)/app/src/main/assets/
+	cp -f $(CLIENT_DIR)/gamepad-bridge-ps4.elf $(ANDROID_DIR)/app/src/main/assets/
 	cd $(ANDROID_DIR) && ./gradlew assembleDebug
 
 ps5:
@@ -43,10 +43,10 @@ clean-android:
 	cd $(ANDROID_DIR) && ./gradlew clean
 
 clean-ps5:
-	cd $(CLIENT_DIR) && rm -f ps5-client.elf
+	cd $(CLIENT_DIR) && rm -f gamepad-bridge-ps5.elf
 
 clean-ps4:
-	cd $(CLIENT_DIR) && rm -f ps4-client.elf
+	cd $(CLIENT_DIR) && rm -f gamepad-bridge-ps4.elf
 
 deploy: ps5
 	cd $(CLIENT_DIR) && $(MAKE) deploy

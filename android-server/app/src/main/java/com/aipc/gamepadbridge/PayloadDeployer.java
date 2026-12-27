@@ -17,8 +17,8 @@ import java.net.Socket;
  */
 public final class PayloadDeployer {
 
-    public static final String PS5_ASSET = "ps5-client.elf";
-    public static final String PS4_ASSET = "ps4-client.elf";
+    public static final String PS5_ASSET = "gamepad-bridge-ps5.elf";
+    public static final String PS4_ASSET = "gamepad-bridge-ps4.elf";
     private static final int CONNECT_TIMEOUT_MS = 8000; // nc -w 8
 
     private PayloadDeployer() {}

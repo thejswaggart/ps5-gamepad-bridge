@@ -1,8 +1,8 @@
 # ghostpad client payload — PS4 + PS5, one source tree
 #
 #   make            build both payloads
-#   make ps5        build the PS5 payload only  -> ps5-client.elf
-#   make ps4        build the PS4 payload only  -> ps4-client.elf
+#   make ps5        build the PS5 payload only  -> gamepad-bridge-ps5.elf
+#   make ps4        build the PS4 payload only  -> gamepad-bridge-ps4.elf
 #   make clean      remove both payloads
 #   make deploy           deploy the PS5 payload (nc-style)
 #   make deploy-ps4      deploy the PS4 payload
@@ -24,20 +24,20 @@ export PS5_PAYLOAD_SDK PS4_PAYLOAD_SDK
 all: ps5 ps4
 
 ps5:
-	$(MAKE) PLATFORM=ps5 ps5-client.elf
+	$(MAKE) PLATFORM=ps5 gamepad-bridge-ps5.elf
 
 ps4:
-	$(MAKE) PLATFORM=ps4 ps4-client.elf
+	$(MAKE) PLATFORM=ps4 gamepad-bridge-ps4.elf
 
 clean:
-	rm -f ps5-client.elf ps4-client.elf
+	rm -f gamepad-bridge-ps5.elf gamepad-bridge-ps4.elf
 	rm -f pbs/common/process/*.o pbs/platform/ps4/system/*.o pbs/platform/ps4/worker/*.o
 
 deploy: ps5
-	nc -w 8 $(PS5_HOST) $(PS5_PORT) < ps5-client.elf
+	nc -w 8 $(PS5_HOST) $(PS5_PORT) < gamepad-bridge-ps5.elf
 
 deploy-ps4: ps4
-	nc -w 8 $(PS4_HOST) $(PS4_PORT) < ps4-client.elf
+	nc -w 8 $(PS4_HOST) $(PS4_PORT) < gamepad-bridge-ps4.elf
 
 # ── per-platform build (run via the ps5 / ps4 targets above) ──────────
 # The platform is selected by the -D define: __PROSPERO__ (PS5) /
@@ -67,7 +67,7 @@ else
 $(if $(PLATFORM),$(error PLATFORM must be ps5 or ps4))
 endif
 
-ps5-client.elf: gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c gc_types.h padframe.h hidpad.h mbus_seat.h hello_out.h rumble_out.h
+gamepad-bridge-ps5.elf: gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c gc_types.h padframe.h hidpad.h mbus_seat.h hello_out.h rumble_out.h
 	$(CC) $(CFLAGS) -o $@ gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c $(LDFLAGS)
 
 # Vendored pbs-payload objects, built with their own warning flags (GhostPad uses no -Werror, so the
@@ -75,6 +75,6 @@ ps5-client.elf: gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c gc_types
 pbs/%.o: pbs/%.c
 	$(CC) $(CFLAGS) $(PBS_CFLAGS) -c $< -o $@
 
-ps4-client.elf: gc_main.c hidpad.c hello_out.c rumble_out.c pad_nexhen.c $(PBS_OBJS) gc_types.h padframe.h hidpad.h hello_out.h rumble_out.h pad_nexhen.h
+gamepad-bridge-ps4.elf: gc_main.c hidpad.c hello_out.c rumble_out.c pad_nexhen.c $(PBS_OBJS) gc_types.h padframe.h hidpad.h hello_out.h rumble_out.h pad_nexhen.h
 	$(CC) $(CFLAGS) $(PBS_CFLAGS) -o $@ gc_main.c hidpad.c hello_out.c rumble_out.c pad_nexhen.c $(PBS_OBJS) $(LDFLAGS)
 
