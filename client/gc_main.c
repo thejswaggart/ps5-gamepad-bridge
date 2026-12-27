@@ -41,6 +41,7 @@
 
 #include "hidpad.h"
 #include "mbus_seat.h"
+#include "pad_nexhen.h"
 #include "rumble_out.h"
 #include "hello_out.h"
 #include "gc_types.h"
@@ -95,14 +96,23 @@ extern int32_t sceKernelSendNotificationRequest(int unk0, void *req, size_t size
 #define MAX_SLOTS 1
 
 typedef struct {
-    volatile int32_t handle;        /* VDA handle (== /dev/hid ADD handle), -1 = not ready */
+    volatile int32_t handle;        /* VDA handle (== /dev/hid ADD handle, or nexHEN device id), -1 = not ready */
     volatile int     vdi_ready;
     volatile uint32_t inject_count;
-    ps_pad         *pad;           /* the /dev/hid pad (ps_pad_open); NULL = none */
+    ps_pad         *pad;           /* the /dev/hid pad (ps_pad_open); NULL = none / nexHEN */
+    int             nexhen;        /* PS4: this slot's pad is the injected SceShellUI pad, not /dev/hid */
 } ctrl_slot_t;
 
 static ctrl_slot_t     g_slots[MAX_SLOTS];
 static int32_t         g_inject_uid = 0x10000000;
+
+#ifdef __ORBIS__
+/* How the PS4 virtual pad is delivered, decided once at startup. Direct /dev/hid + in-process libScePad
+ * works under GoldHEN (the payload runs inside the SceShellCore host); nexHEN gives a bare process where
+ * in-process libScePad (scePadInit) HANGS, so the pad is injected into SceShellUI instead. */
+enum { PAD_MODE_UNKNOWN = 0, PAD_MODE_DIRECT, PAD_MODE_NEXHEN };
+static int g_pad_mode = PAD_MODE_UNKNOWN;
+#endif
 
 /* ── Notification ─────────────────────────────────────────────────────── */
 typedef struct { char _unk[45]; char message[3075]; } NotifyRequest;
@@ -128,7 +138,13 @@ static void inject_pad(int slot, const ScePadData *pad) {
     stamped.timestamp = stamp;
     stamped.count     = count;
 #endif
-    int vr = scePadVirtualDeviceInsertData(h, &stamped);
+    int vr;
+#ifdef __ORBIS__
+    if (g_slots[slot].nexhen) vr = pad_nexhen_insert(h, &stamped, sizeof stamped);
+    else                      vr = scePadVirtualDeviceInsertData(h, &stamped);
+#else
+    vr = scePadVirtualDeviceInsertData(h, &stamped);
+#endif
     uint32_t n = ++g_slots[slot].inject_count;
     if ((n % 600) == 0)
         gp_log("slot[%d] VDI #%u ret=0x%08x\n", slot, n, (uint32_t)vr);
@@ -499,13 +515,32 @@ static void *tcp_client(void *arg) {
 /* The /dev/hid ADD ioctl hands back the handle synchronously (no klog), so a
  * failed ADD creates no device: it is safe to retry next frame. */
 static int32_t create_vda_for_slot(int slot) {
-    uint32_t user;
 #ifdef __ORBIS__
-    user = ps_pad_default_user();
+    uint32_t user = ps_pad_default_user();
     if (!user) user = PS_PAD_NO_USER;
-#else
-    user = (uint32_t)g_inject_uid;
-#endif
+
+    /* g_pad_mode was decided once at startup (main). nexHEN: inject the pad into SceShellUI; GoldHEN: the
+     * direct /dev/hid virtual pad, as the payload runs inside the SceShellCore host there. */
+    if (g_pad_mode == PAD_MODE_NEXHEN) {
+        if (!pad_nexhen_ready() && pad_nexhen_start(ghostpad_status_log) != 0) {
+            gp_log("slot[%d] nexHEN backend unavailable\n", slot);
+            return -1;
+        }
+        int32_t dev = 0;
+        if (pad_nexhen_open(user, &dev) != 0 || dev == 0) {
+            gp_log("slot[%d] nexHEN pad open failed\n", slot);
+            return -1;
+        }
+        g_slots[slot].pad          = NULL;
+        g_slots[slot].handle       = dev;
+        g_slots[slot].nexhen       = 1;
+        g_slots[slot].vdi_ready    = 1;
+        g_slots[slot].inject_count = 0;
+        rumble_out_set_handle(dev);
+        gp_log("slot[%d] nexHEN pad device=0x%x ready (user=0x%08x)\n", slot, dev, user);
+        return dev;
+    }
+
     ps_pad *pad = NULL;
     int rc = ps_pad_open(user, &pad);
     if (rc != 0) {
@@ -513,32 +548,56 @@ static int32_t create_vda_for_slot(int slot) {
         return -1;
     }
     uint32_t dev_id = ps_pad_device_id(pad);
-#ifdef __PROSPERO__
-    int br = hidpad_mbus_bind(dev_id, user);
-    gp_log("slot[%d] mbus bind(0x%x, 0x%08x) ret=%d\n", slot, dev_id, user, br);
-#endif
     g_slots[slot].pad          = pad;
     g_slots[slot].handle       = (int32_t)dev_id;
+    g_slots[slot].nexhen       = 0;
     g_slots[slot].vdi_ready    = 1;
     g_slots[slot].inject_count = 0;
     rumble_out_set_handle((int32_t)dev_id);
-    gp_log("slot[%d] /dev/hid ADD handle=0x%x ready (user=0x%08x)\n",
-           slot, dev_id, user);
+    gp_log("slot[%d] /dev/hid ADD handle=0x%x ready (user=0x%08x, GoldHEN)\n", slot, dev_id, user);
     return (int32_t)dev_id;
+#else
+    uint32_t user = (uint32_t)g_inject_uid;
+    ps_pad *pad = NULL;
+    int rc = ps_pad_open(user, &pad);
+    if (rc != 0) {
+        gp_log("slot[%d] /dev/hid ADD failed ret=%d\n", slot, rc);
+        return -1;
+    }
+    uint32_t dev_id = ps_pad_device_id(pad);
+    int br = hidpad_mbus_bind(dev_id, user);
+    gp_log("slot[%d] mbus bind(0x%x, 0x%08x) ret=%d\n", slot, dev_id, user, br);
+    g_slots[slot].pad          = pad;
+    g_slots[slot].handle       = (int32_t)dev_id;
+    g_slots[slot].nexhen       = 0;
+    g_slots[slot].vdi_ready    = 1;
+    g_slots[slot].inject_count = 0;
+    rumble_out_set_handle((int32_t)dev_id);
+    gp_log("slot[%d] /dev/hid ADD handle=0x%x ready (user=0x%08x)\n", slot, dev_id, user);
+    return (int32_t)dev_id;
+#endif
 }
 /* Delete the virtual device for a slot: the PS5 then shows NO controller.
  * (The PS5 does not honor the injected connected field; device existence
  * is what the system UI tracks. See R1.) */
 static void delete_vda_for_slot(int slot) {
     int32_t h = g_slots[slot].handle;
-    if (h >= 0) {
-        scePadVirtualDeviceDeleteDevice(h);
-        gp_log("slot[%d] VDA deleted (handle=0x%x)\n", slot, (uint32_t)h);
-    }
-    if (g_slots[slot].pad) {
-        int rc = ps_pad_close(g_slots[slot].pad);
-        g_slots[slot].pad = NULL;
-        gp_log("slot[%d] /dev/hid close ret=%d\n", slot, rc);
+#ifdef __ORBIS__
+    if (g_slots[slot].nexhen) {
+        if (h >= 0) pad_nexhen_close(h);   /* drains to neutral + DeleteDevice; keeps the worker warm */
+        g_slots[slot].nexhen = 0;
+    } else
+#endif
+    {
+        if (h >= 0) {
+            scePadVirtualDeviceDeleteDevice(h);
+            gp_log("slot[%d] VDA deleted (handle=0x%x)\n", slot, (uint32_t)h);
+        }
+        if (g_slots[slot].pad) {
+            int rc = ps_pad_close(g_slots[slot].pad);
+            g_slots[slot].pad = NULL;
+            gp_log("slot[%d] /dev/hid close ret=%d\n", slot, rc);
+        }
     }
     g_slots[slot].handle       = -1;
     g_slots[slot].vdi_ready    = 0;
@@ -599,15 +658,31 @@ int main(void) {
 
     elevate_credentials();
 
+#ifdef __ORBIS__
+    /* Decide GoldHEN vs nexHEN WITHOUT touching libScePad: are we inside the SceShellCore process? GoldHEN
+     * runs the payload there (direct /dev/hid + in-process libScePad work); nexHEN gives a bare process
+     * where scePadInit hangs/crashes, so we inject into SceShellUI and never call in-process libScePad. */
+    if (pad_nexhen_goldhen_host()) {
+        g_pad_mode = PAD_MODE_DIRECT;
+        gp_log("HEN mode: GoldHEN (in SceShellCore) - direct /dev/hid\n");
+        ret = scePadInit(); gp_log("scePadInit: 0x%08x\n", ret);
+        ret = scePadSetProcessPrivilege(1); gp_log("scePadSetProcessPrivilege: 0x%08x\n", ret);
+        for (int dh = 0; dh < 64; dh++)
+            if (scePadVirtualDeviceDeleteDevice(dh) == 0) gp_log("deleteDevice(%d)\n", dh);
+        rumble_out_start();
+    } else {
+        g_pad_mode = PAD_MODE_NEXHEN;
+        gp_log("HEN mode: nexHEN (bare process) - SceShellUI inject; skipping in-process libScePad/rumble\n");
+    }
+#else
     ret=scePadInit(); gp_log("scePadInit: 0x%08x\n", ret);
     ret=scePadSetProcessPrivilege(1); gp_log("scePadSetProcessPrivilege: 0x%08x\n", ret);
-
     rumble_out_start();
-
     /* Clean up any orphaned VDA devices */
     for (int dh=0; dh<64; dh++) {
         if (scePadVirtualDeviceDeleteDevice(dh)==0) gp_log("deleteDevice(%d)\n", dh);
     }
+#endif
 
 
     /* The virtual DualSense is created/deleted dynamically by the TCP

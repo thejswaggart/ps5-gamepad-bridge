@@ -2,7 +2,7 @@
 
 # Payloads (built by client/Makefile, copied into the app's assets)
 client/*.elf
-client/*.o
+client/**/*.o
 android-server/app/src/main/assets/*.elf
 
 # Android build outputs

@@ -31,6 +31,7 @@ ps4:
 
 clean:
 	rm -f ps5-client.elf ps4-client.elf
+	rm -f pbs/common/process/*.o pbs/platform/ps4/system/*.o pbs/platform/ps4/worker/*.o
 
 deploy: ps5
 	nc -w 8 $(PS5_HOST) $(PS5_PORT) < ps5-client.elf
@@ -48,7 +49,20 @@ LDFLAGS += -lScePad -lSceUserService -lSceSystemService -lpthread -ldl
 else ifeq ($(PLATFORM),ps4)
 include $(PS4_PAYLOAD_SDK)/toolchain/orbis.mk
 CFLAGS  += -D__ORBIS__ -Wall -Wextra -g -O2 -fPIC -fno-stack-protector
-LDFLAGS += -lScePad -lSceUserService -lSceSystemService -lpthread -ldl
+LDFLAGS += -lScePad -lSceUserService -lSceSystemService -lpthread -ldl -lkernel_sys
+# nexHEN PS4 backend: the virtual pad is injected into SceShellUI (libScePad + mbus bind + an in-host
+# worker thread) instead of created via /dev/hid, because nexHEN runs each payload in its own bare
+# process. Uses the pbs-payload process-injection sources vendored under client/pbs/ (pinned @2895d87).
+PBS_CFLAGS := -DPBS_PS4 -DPBS_PS4_DYNAMIC_LAYOUT=1 -Ipbs -Wno-unused-parameter
+PBS_OBJS := \
+	pbs/common/process/inject.o \
+	pbs/platform/ps4/system/control.o \
+	pbs/platform/ps4/system/credentials.o \
+	pbs/platform/ps4/system/layout.o \
+	pbs/platform/ps4/system/layout_runtime.o \
+	pbs/platform/ps4/worker/client.o \
+	pbs/platform/ps4/worker/remote.o \
+	pbs/platform/ps4/worker/boot.o
 else
 $(if $(PLATFORM),$(error PLATFORM must be ps5 or ps4))
 endif
@@ -56,6 +70,11 @@ endif
 ps5-client.elf: gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c gc_types.h padframe.h hidpad.h mbus_seat.h hello_out.h rumble_out.h
 	$(CC) $(CFLAGS) -o $@ gc_main.c hidpad.c mbus_seat.c hello_out.c rumble_out.c $(LDFLAGS)
 
-ps4-client.elf: gc_main.c hidpad.c hello_out.c rumble_out.c gc_types.h padframe.h hidpad.h hello_out.h rumble_out.h
-	$(CC) $(CFLAGS) -o $@ gc_main.c hidpad.c hello_out.c rumble_out.c $(LDFLAGS)
+# Vendored pbs-payload objects, built with their own warning flags (GhostPad uses no -Werror, so the
+# upstream style doesn't break the build; -Wno-unused-parameter just keeps the output quiet).
+pbs/%.o: pbs/%.c
+	$(CC) $(CFLAGS) $(PBS_CFLAGS) -c $< -o $@
+
+ps4-client.elf: gc_main.c hidpad.c hello_out.c rumble_out.c pad_nexhen.c $(PBS_OBJS) gc_types.h padframe.h hidpad.h hello_out.h rumble_out.h pad_nexhen.h
+	$(CC) $(CFLAGS) $(PBS_CFLAGS) -o $@ gc_main.c hidpad.c hello_out.c rumble_out.c pad_nexhen.c $(PBS_OBJS) $(LDFLAGS)
 
