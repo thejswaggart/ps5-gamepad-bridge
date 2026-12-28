@@ -1,10 +1,11 @@
-# GhostPad — PS5 Gamepad Bridge
+# GhostPad — PS5 / PS4 Gamepad Bridge
 
-**Turn an Android phone into a PS5 gamepad over your LAN.**
+**Turn an Android phone into a PS5 or PS4 gamepad over your LAN.**
 
 Plug a controller (e.g. an Xbox pad) into your Android phone, and it drives a
-jailbroken PS5 as if it were a real DualSense — no USB cable to the console,
-just a TCP connection across your network.
+jailbroken PS5 (or PS4) as if it were a real DualSense/DualShock — no USB cable
+to the console, just a TCP connection across your network. PS4 works under both
+**GoldHEN** and **nexHEN** (see [PlayStation support](#playstation-support--ps5-and-ps4-under-goldhen-or-nexhen)).
 
 ```
   [ phone: external pad ]              [ PS5 (jailbroken) ]
@@ -40,6 +41,37 @@ Two halves talk over a single TCP connection:
 
 The phone *is* the gamepad: press buttons on the pad plugged into the phone
 and they land on the PS5.
+
+## PlayStation support — PS5, and PS4 under GoldHEN or nexHEN
+
+The payload is one source tree (`client/`), built per console. How it *creates*
+the virtual pad depends on the console's HEN:
+
+- **PS5** and **PS4 under GoldHEN** — the payload runs inside the system's own
+  controller host (SceShellCore), so it creates the virtual pad directly via
+  `/dev/hid` (`hidpad.c`) and feeds it with `scePadVirtualDeviceInsertData`.
+- **PS4 under nexHEN** — nexHEN runs each payload in its *own* bare process,
+  where the `/dev/hid` path and in-process `libScePad` don't work (they fail or
+  hang). The payload instead **injects the pad into SceShellUI** (always
+  resident): it attaches, boots a small worker thread inside SceShellUI, creates
+  the pad, registers it to the signed-in user via `libSceMbus`, and feeds it
+  per-frame through that worker — so the per-frame injection never stutters the
+  UI. (Process-injection machinery is vendored under `client/pbs/`.)
+
+The payload picks the path **automatically** at startup by checking whether it
+is running inside SceShellCore, so the same `gamepad-bridge-ps4.elf` works on
+both GoldHEN and nexHEN.
+
+### nexHEN caveats (PS4)
+
+- **The virtual pad appears as Controller 2.** On GoldHEN the system shows the
+  "Assign Controller" prompt and the virtual pad takes port 1. On nexHEN the pad
+  is bound to your user directly (no prompt), so it comes up as an *additional*
+  controller: both drive menus, but only **Controller 1** drives player 1 in a
+  game. Turn the physical controller off to make the virtual pad player 1.
+- **No rumble on nexHEN yet.** Rumble readback uses in-process `libScePad`,
+  which the nexHEN path skips, so `RumbleFrame`s aren't sent on nexHEN. PS5 and
+  PS4/GoldHEN are unaffected.
 
 ## Wire format — `PadFrame` (32 bytes, little-endian)
 
@@ -107,6 +139,15 @@ in lockstep.
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) to build the
   payload (Prospero x86-64 toolchain).
 
+**PS4**
+- A **jailbroken PS4** running an **ELF loader** (e.g. the ps-payload-dev
+  `elfldr`, or GoldHEN's payload loader) on its loader TCP port.
+- **Under nexHEN:** the payload's kernel escalation needs **`kexec` / custom
+  syscall 11** installed (e.g. a `kstuff` build that provides it) — without it
+  the payload can't attach SceShellUI. GoldHEN already provides what it needs.
+- The **PS4 payload SDK** (Orbis x86-64 toolchain, `orbis.mk`) to build the
+  payload.
+
 **Build host**
 - Linux, with the PS5 SDK (`prospero.mk`) and a JDK + Android SDK/Gradle for
   the app (the app builds via the bundled `gradlew`).
@@ -161,6 +202,11 @@ sweeps the `/24` for an open `:9021` (`NetUtil`), and streams the bundled
 > Deploying **replaces** whatever the PS5 is currently running. Confirm what's
 > live before you deploy.
 
+**PS4** deploys the same way — stream `client/gamepad-bridge-ps4.elf` to the
+PS4's ELF-loader port. From the app, the **Consoles** screen picks and deploys
+the right payload per console automatically. (On nexHEN, see the
+[caveats](#nexhen-caveats-ps4) above.)
+
 ## Running (end to end)
 
 1. **PS5:** jailbreak, start the ELF loader (pldmgr) so it's listening on `:9021`.
@@ -211,14 +257,17 @@ phone_port = 8471
 ps5-gamepad-bridge/
 ├─ Makefile                          # top-level: android / ps5 / deploy
 ├─ client/                           # PS5 + PS4 payload (x86-64 ELF), one tree
-│  ├─ gc_main.c                     #   main: config, LAN scan, TCP client, VDI
-│  ├─ hidpad.c / .h                #   /dev/hid virtual pad (ps_pad_*), from ProsperoSunshine-PS4
+│  ├─ gc_main.c                     #   main: HEN detect, LAN scan, TCP client, inject
+│  ├─ hidpad.c / .h                #   /dev/hid virtual pad (ps_pad_*): PS5 + PS4/GoldHEN
+│  ├─ pad_nexhen.c / .h            #   PS4/nexHEN: inject the pad into SceShellUI via a worker
+│  ├─ pbs/                         #   vendored pbs-payload process-injection sources (PS4/nexHEN)
 │  ├─ mbus_seat.c / .h             #   PS5 in-process libSceMbus bind (profile_seat port)
+│  ├─ hello_out.c / .h             #   HelloFrame: announce console type / MAC / name on connect
 │  ├─ rumble_out.c / .h            #   reads game rumble, sends RumbleFrames back
 │  ├─ gc_types.h                   #   SCE pad types
-│  ├─ padframe.h                   #   PadFrame + RumbleFrame wire contract (PS5 side)
+│  ├─ padframe.h                   #   PadFrame + RumbleFrame wire contract
 │  ├─ fake_phone.py                #   isolated test: fake phone server
-│  └─ test_client.py               #   fake PS5: reads frames, can send rumble
+│  └─ test_client.py               #   fake console: reads frames, can send rumble
 └─ android-server/                  # "Gamepad Bridge" Android app
    └─ app/src/main/java/com/aipc/gamepadbridge/
       ├─ GamepadBridgeApp.java      #   Application: server, controller tracking,
@@ -235,8 +284,11 @@ ps5-gamepad-bridge/
       ├─ PadFrame.java              #   32-byte wire format (phone side)
       ├─ RumbleFrame.java / Rumbler.java  # rumble from the PS5 -> pad or phone motor
       ├─ PadState.java              #   canonical pad state
-      ├─ NetUtil.java               #   LAN address + /24 scan for :9021
-      └─ Ps5Deployer.java           #   nc-style ELF deploy
+      ├─ NetUtil.java               #   LAN address + /24 scan for the loader port
+      ├─ Console.java / ConsoleStore.java  # saved consoles + which one is active
+      ├─ ConsolesActivity.java      #   scan the LAN, pick / switch the active console
+      ├─ HelloFrame.java            #   console identity handshake (type / MAC / name)
+      └─ PayloadDeployer.java       #   nc-style ELF deploy (right payload per console)
 ```
 
 ## Credits & acknowledgements
