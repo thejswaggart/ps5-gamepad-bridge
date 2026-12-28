@@ -519,8 +519,8 @@ static int32_t create_vda_for_slot(int slot) {
     uint32_t user = ps_pad_default_user();
     if (!user) user = PS_PAD_NO_USER;
 
-    /* g_pad_mode was decided once at startup (main). nexHEN: inject the pad into SceShellUI; GoldHEN: the
-     * direct /dev/hid virtual pad, as the payload runs inside the SceShellCore host there. */
+    /* g_pad_mode was decided once at startup (main) by whether SceShellUI inject came up. nexHEN: inject the
+     * pad into SceShellUI; GoldHEN: the direct /dev/hid virtual pad via in-process libScePad. */
     if (g_pad_mode == PAD_MODE_NEXHEN) {
         if (!pad_nexhen_ready() && pad_nexhen_start(ghostpad_status_log) != 0) {
             gp_log("slot[%d] nexHEN backend unavailable\n", slot);
@@ -659,20 +659,25 @@ int main(void) {
     elevate_credentials();
 
 #ifdef __ORBIS__
-    /* Decide GoldHEN vs nexHEN WITHOUT touching libScePad: are we inside the SceShellCore process? GoldHEN
-     * runs the payload there (direct /dev/hid + in-process libScePad work); nexHEN gives a bare process
-     * where scePadInit hangs/crashes, so we inject into SceShellUI and never call in-process libScePad. */
-    if (pad_nexhen_goldhen_host()) {
+    /* Decide nexHEN vs GoldHEN by CAPABILITY, not PID. The old test ("are we SceShellCore's pid?") was wrong:
+     * GoldHEN's ELF loader runs the payload in its own process, so it never matched and the pad silently took
+     * the nexHEN inject path and died. Instead, probe the one thing that actually differs — can we host the
+     * pad inside SceShellUI? Attaching/injecting SceShellUI SUCCEEDS on nexHEN and fails cleanly (no hang, no
+     * crash) on GoldHEN, so the attempt itself is the detector, and on nexHEN it leaves the worker warm.
+     *   attach OK   -> nexHEN: inject the pad into SceShellUI.
+     *   attach fails -> GoldHEN: direct /dev/hid + in-process libScePad (scePadInit), the path that works there.
+     * Single attempt on purpose: a retry after a partial success could re-boot into an occupied worker cave. */
+    if (pad_nexhen_start(ghostpad_status_log) == 0) {
+        g_pad_mode = PAD_MODE_NEXHEN;
+        gp_log("HEN mode: nexHEN - SceShellUI inject (backend ready)\n");
+    } else {
         g_pad_mode = PAD_MODE_DIRECT;
-        gp_log("HEN mode: GoldHEN (in SceShellCore) - direct /dev/hid\n");
+        gp_log("HEN mode: GoldHEN - direct /dev/hid (SceShellUI attach failed, expected off nexHEN)\n");
         ret = scePadInit(); gp_log("scePadInit: 0x%08x\n", ret);
         ret = scePadSetProcessPrivilege(1); gp_log("scePadSetProcessPrivilege: 0x%08x\n", ret);
         for (int dh = 0; dh < 64; dh++)
             if (scePadVirtualDeviceDeleteDevice(dh) == 0) gp_log("deleteDevice(%d)\n", dh);
         rumble_out_start();
-    } else {
-        g_pad_mode = PAD_MODE_NEXHEN;
-        gp_log("HEN mode: nexHEN (bare process) - SceShellUI inject; skipping in-process libScePad/rumble\n");
     }
 #else
     ret=scePadInit(); gp_log("scePadInit: 0x%08x\n", ret);

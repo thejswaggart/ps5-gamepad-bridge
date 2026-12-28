@@ -61,12 +61,6 @@ static intptr_t measure_bind_offset(void) {
 
 int pad_nexhen_ready(void) { return S.ready; }
 
-int pad_nexhen_goldhen_host(void) {
-    /* GoldHEN runs the payload inside SceShellCore (so we share its pid); nexHEN gives a bare process. */
-    const int sc = pbs_find_pid("SceShellCore");
-    return sc > 0 && sc == (int)getpid();
-}
-
 int pad_nexhen_start(void (*log)(const char *fmt, ...)) {
     if (S.ready) return 0;
     memset(&S, 0, sizeof S);

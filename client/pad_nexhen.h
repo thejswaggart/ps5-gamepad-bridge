@@ -26,12 +26,6 @@ int pad_nexhen_start(void (*log)(const char *fmt, ...));
 // Nonzero once start() has succeeded and the worker is live.
 int pad_nexhen_ready(void);
 
-// 1 if the payload is running inside the SceShellCore process — i.e. GoldHEN, where the direct /dev/hid +
-// in-process libScePad path works. 0 under nexHEN (a bare process), where in-process libScePad (scePadInit)
-// hangs/crashes and the pad must be injected into SceShellUI instead. Pure process-list lookup: never calls
-// libScePad or touches /dev/hid, so it is safe to call before any scePadInit.
-int pad_nexhen_goldhen_host(void);
-
 // Create and register a virtual DualShock owned by `user`; writes its device id to *device. 0 or negative.
 int pad_nexhen_open(uint32_t user, int32_t *device);
 
